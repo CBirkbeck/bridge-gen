@@ -93,15 +93,15 @@ def install_extractor(toolchain: str, work: Path) -> Path:
     if not ok:
         raise LookupError(f"no trust-extract release for Lean {v}")
     where = work / "extractors" / ok[-1]
-    if not (where / "trust-extract").exists():
+    binary = where / "trust-extract" / "trust-extract"      # the release unpacks to trust-extract/
+    if not binary.is_file():
         where.mkdir(parents=True, exist_ok=True)
         run(["gh", "release", "download", ok[-1], "-R", EXTRACTOR, "-p", ASSET, "-D", str(where), "--clobber"])
         with tarfile.open(where / ASSET) as t:
             t.extractall(where, filter="data")
-    found = next(where.rglob("trust-extract"), None)
-    if found is None:
-        raise LookupError(f"{ok[-1]}: no trust-extract in {ASSET}")
-    return found
+    if not binary.is_file():
+        raise LookupError(f"{ok[-1]}: no trust-extract/trust-extract in {ASSET}")
+    return binary
 
 
 def manifest_rev(repo: Path, package: str) -> str:
