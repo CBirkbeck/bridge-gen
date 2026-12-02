@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bridge-gen"
+version = "0.1.0"
+description = "Bridges between the old and the new version of rewritten Lean definitions: the cone, the bridges module and its proofs"
+requires-python = ">=3.11"
+license = {text = "Apache-2.0"}
+dependencies = []
+
+[project.scripts]
+bridge-gen = "bridge_gen.cli:main"
+
+[tool.setuptools.package-data]
+bridge_gen = ["Ladder.lean.in"]
