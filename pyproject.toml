@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "bridge-gen"
-version = "0.2.0"
+version = "0.2.1"
 description = "Bridges between the old and the new version of rewritten Lean definitions: the cone, the bridges module and its proofs"
 requires-python = ">=3.11"
 license = {text = "Apache-2.0"}
-dependencies = ["evidence-core @ git+https://github.com/LeanTrustBuilders/evidence-core@v0.19.0"]
+dependencies = ["evidence-core @ git+https://github.com/LeanTrustBuilders/evidence-core@v0.19.1"]
 
 [project.scripts]
 bridge-gen = "bridge_gen.cli:main"

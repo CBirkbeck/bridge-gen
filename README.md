@@ -39,11 +39,13 @@ It writes the module again with a `@[bridge]` theorem for each goal proved, and 
 
 **`bump`** moves a bridges repository to the version of its dependency that a library has moved to:
 from the library's dataset releases, the newest dataset on the version pinned here and the latest;
-the dependency's declarations rewritten under the library's declarations stale underneath
-(evidence-core's `bridge-roots`); the old version as a workspace of its own, the repository moved to
+the dependency's declarations rewritten under the library's declarations stale underneath, its
+metaprograms aside (evidence-core's `bridge-roots`); the old version as a workspace of its own, the repository moved to
 the new one, trust-extract installed for each toolchain; then `cone` and `prove`, with one module
 from the old version replacing the previous ones. A root whose cone holds a changed structure,
-inductive type or opaque constant cannot be rebuilt, and is reported instead.
+inductive type or opaque constant cannot be rebuilt, and is reported instead. With `--old` and
+`--new` given and the new version pinned already, the module is built again from that old version.
+Both trust-extract releases must hash by the same rule.
 
 ```
 bridge-gen bump   --library LeanMachineLearning/LML [--old <commit> --new <commit>] [--summary summary.json]

@@ -167,8 +167,10 @@ def bump(repo: Path, library: str, modules: str, imports: list[str], package: st
         if found is None:
             return None
         old, new = found
-    if old.rev != pinned:
-        raise LookupError(f"the old dataset is on {package} {old.rev[:12]}, not on {pinned[:12]}, pinned here")
+    if pinned not in (old.rev, new.rev):
+        raise LookupError(f"neither dataset is on {package} {pinned[:12]}, pinned here: the old one is on "
+                          f"{old.rev[:12]}, the new one on {new.rev[:12]}")
+    # with the new version pinned already, the module is built again from another old version
     roots = roots_of(Dataset.load(old.path), Dataset.load(new.path), packages)
     url = next(p["url"] for p in json.loads((repo / "lake-manifest.json").read_text())["packages"]
                if p["name"] == package)
@@ -182,6 +184,10 @@ def bump(repo: Path, library: str, modules: str, imports: list[str], package: st
     old_ws = old_workspace(work / "old", package, url, old.rev, old.toolchain)
     move_repo(repo, package, new.rev, new.toolchain)
     old_x, new_x = install_extractor(old.toolchain, work), install_extractor(new.toolchain, work)
+    rules = {x: re.search(r"meaning hash (\S+?),", run([str(x), "version"])) for x in (old_x, new_x)}
+    if None in rules.values() or rules[old_x].group(1) != rules[new_x].group(1):
+        raise LookupError(f"the two trust-extract releases hash by different rules: "
+                          f"{[m.group(1) if m else None for m in rules.values()]}")
     short = old.rev[:7]
     module = f"{modules}.From{short}"
     cone_path = f"{modules}/From{short}.json"
