@@ -37,5 +37,26 @@ ladder on its goals, lower bridges first, each rung elaborated synchronously:
 
 It writes the module again with a `@[bridge]` theorem for each goal proved, and builds it.
 
+**`bump`** moves a bridges repository to the version of its dependency that a library has moved to:
+from the library's dataset releases, the newest dataset on the version pinned here and the latest;
+the dependency's declarations rewritten under the library's declarations stale underneath
+(evidence-core's `bridge-roots`); the old version as a workspace of its own, the repository moved to
+the new one, trust-extract installed for each toolchain; then `cone` and `prove`, with one module
+from the old version replacing the previous ones. A root whose cone holds a changed structure,
+inductive type or opaque constant cannot be rebuilt, and is reported instead.
+
+```
+bridge-gen bump   --library LeanMachineLearning/LML [--old <commit> --new <commit>] [--summary summary.json]
+bridge-gen check  --base origin/main
+bridge-gen axioms --module MathlibBridges
+bridge-gen issues --dataset <dir> --repo LeanTrustBuilders/mathlib-bridges
+```
+
+**`check`** checks a contribution: it only appends `@[bridge]` or `@[bridge_refuted]` theorems to
+existing bridges modules, without `set_option`, `sorry`, definitions or anything else that changes
+the environment. **`axioms`** checks, in the built workspace, that every bridge and refutation rests
+on Lean's standard axioms only. **`issues`** files each goal a bridges dataset leaves open as an issue
+labelled `open bridge`, with the theorem to prove, and closes those settled or gone.
+
 A workspace runs its tool with a `LEAN_PATH` of its build directories, which leaves a working copy
 untouched, or under `lake env` (`--old-lake`, `--new-lake`).

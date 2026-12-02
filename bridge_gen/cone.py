@@ -81,6 +81,39 @@ def compute(old: Side, new: Side, roots: list[str], work: Path, max_rounds: int 
     raise RuntimeError(f"the cone did not settle in {max_rounds} rounds")
 
 
+#: The kinds `bridge_import` can rebuild. A changed structure, inductive type or opaque constant is
+#: another type or constant altogether: nothing resting on it can be bridged.
+REBUILDABLE = ("defn", "thm")
+
+
+def restrict(cone: Cone, roots: list[str]) -> tuple[Cone, list[str], dict[str, list[str]]]:
+    """The cone of the roots that can be rebuilt, those roots, and for each other root the changed
+    constants of its cone that cannot be."""
+    x, changed = cone.old, set(cone.names)
+
+    def reach(r: str) -> set[str]:
+        seen, todo = set(), [r]
+        while todo:
+            n = todo.pop()
+            if n in seen or n not in changed:
+                continue
+            seen.add(n)
+            todo.extend(x[n]["refs"])
+        return seen
+
+    keep, blocked, names = [], {}, set()
+    for r in roots:
+        s = reach(r)
+        bad = sorted(n for n in s if x[n]["kind"] not in REBUILDABLE)
+        if bad:
+            blocked[r] = bad
+        else:
+            keep.append(r)
+            names |= s
+    return (Cone(sorted(names), sorted(n for n in names if x[n]["kind"] == "thm"), cone.rounds, x),
+            keep, blocked)
+
+
 def export(old: Side, cone: Cone, goals: list[str], namespace: str, library: str, commit: str,
            out: Path, work: Path) -> None:
     (work / "cone-names.json").write_text(json.dumps(cone.names))

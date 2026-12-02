@@ -5,10 +5,20 @@
                     --out <cone.json> [--goals <names.json>] [--work <dir>] [--old-lake] [--new-lake]
   bridge-gen prove  --workspace <bridges workspace> --module <Module> --cone <path in workspace> --file <path>
                     --import <Module> [--work <dir>]
+  bridge-gen bump   --library <owner/name> [--repo <dir>] [--modules <dir>] [--import <Module>] [--package <name>]
+                    [--root-package <name> …] [--old <commit> --new <commit>] [--work <dir>] [--summary <file>]
+  bridge-gen check  --base <rev> [--repo <dir>] [--modules <dir>]
+  bridge-gen issues --dataset <dir> --repo <owner/name> [--modules <dir>]
+  bridge-gen axioms --workspace <dir> --module <Module> [--work <dir>]
 
 `cone` computes the cone of the roots between the two versions and writes the cone file; its goals are
 `--goals`, the roots by default. `prove` writes the bridges module (the cone imported, its goals),
-builds it, runs the proof ladder, and writes the module again with the bridges proved.
+builds it, runs the proof ladder, and writes the module again with the bridges proved. `bump` moves
+a bridges repository to the version of its dependency the library has moved to, with a new module
+of bridges from the version it held (bridge_gen.bump). `check`
+checks a contribution: only `@[bridge]` and `@[bridge_refuted]` theorems appended to existing
+bridges modules. `axioms` checks, in the built workspace, that every bridge and refutation rests on
+Lean's standard axioms only.
 """
 from __future__ import annotations
 
@@ -31,9 +41,13 @@ def cmd_cone(a) -> int:
     goals = json.loads(Path(a.goals).read_text()) if a.goals else roots
     work = Path(a.work or tempfile.mkdtemp(prefix="bridge-gen-"))
     c = cone_mod.compute(old, new, roots, work)
-    print(f"cone of {len(roots)} roots: {len(c.names)} constants, {len(c.theorems)} theorems with their proofs, "
+    c, kept, blocked = cone_mod.restrict(c, roots)
+    for r, bad in blocked.items():
+        print(f"cannot bridge {r}: its cone holds {', '.join(bad[:3])}{'…' if len(bad) > 3 else ''}, which cannot be rebuilt")
+    print(f"cone of {len(kept)} roots: {len(c.names)} constants, {len(c.theorems)} theorems with their proofs, "
           f"{c.rounds} rounds")
-    cone_mod.export(old, c, goals, a.namespace, a.library, a.commit, Path(a.out).resolve(), work)
+    cone_mod.export(old, c, [g for g in goals if g not in blocked], a.namespace, a.library, a.commit,
+                    Path(a.out).resolve(), work)
     print(f"wrote {a.out}")
     return 0
 
@@ -65,6 +79,59 @@ def cmd_prove(a) -> int:
     return 0
 
 
+def cmd_bump(a) -> int:
+    from .bump import bump
+    repo = Path(a.repo).resolve()
+    work = Path(a.work or tempfile.mkdtemp(prefix="bridge-bump-")).resolve()
+    result = bump(repo, a.library, a.modules, a.imports or ["Mathlib"], a.package,
+                  set(a.root_package or ["mathlib", "lean4"]), work, a.old or "", a.new or "")
+    if result is None:
+        print(f"{a.library} is still on the {a.package} pinned here: nothing to do")
+        return 0
+    print(f"{a.library} moved from {a.package} {result['old']['rev'][:12]} to {result['new']['rev'][:12]}: "
+          f"{len(result['roots'])} declarations to bridge")
+    for r, bad in result.get("blocked", {}).items():
+        print(f"  cannot bridge {r}: its cone holds {', '.join(bad[:3])}, which cannot be rebuilt")
+    code = 0
+    if result["module"]:
+        print(f"cone: {result['constants']} constants, {result['rounds']} rounds")
+        file = result["cone"].removesuffix(".json") + ".lean"
+        code = cmd_prove(argparse.Namespace(workspace=str(repo), module=result["module"], cone=result["cone"],
+                                            file=file, imports=a.imports or ["Mathlib"], work=str(work / "ladder")))
+        text = (repo / file).read_text()
+        result["proved"] = text.count("@[bridge] theorem")
+    if a.summary:
+        Path(a.summary).write_text(json.dumps(result, indent=1) + "\n")
+    return code
+
+
+def cmd_issues(a) -> int:
+    from evidence_core import Dataset
+    from .issues import sync
+    opened, closed = sync(a.repo, Dataset.load(a.dataset), a.modules)
+    print(f"{opened} issues opened, {closed} closed")
+    return 0
+
+
+def cmd_check(a) -> int:
+    from .contrib import check_change
+    errs = check_change(Path(a.repo), a.base, a.modules)
+    for e in errs:
+        print(f"::error::{e}")
+    print("ok" if not errs else f"{len(errs)} problems")
+    return 1 if errs else 0
+
+
+def cmd_axioms(a) -> int:
+    from .contrib import axioms
+    rows = axioms(Path(a.workspace), a.module, Path(a.work or tempfile.mkdtemp(prefix="bridge-axioms-")))
+    bad = [r for r in rows if not r["ok"]]
+    for r in bad:
+        print(f"::error::{r['theorem']} rests on {', '.join(r['axioms'])}")
+    print(f"{len(rows)} bridges and refutations, {len(bad)} with other axioms than Lean's standard ones")
+    return 1 if bad else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="bridge-gen")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -81,8 +148,32 @@ def main(argv: list[str] | None = None) -> int:
         q.add_argument(f"--{k}", required=True)
     q.add_argument("--import", dest="imports", action="append", required=True)
     q.add_argument("--work")
+    q = sub.add_parser("bump")
+    q.add_argument("--library", required=True, help="the repository of the library's dataset releases")
+    q.add_argument("--repo", default=".")
+    q.add_argument("--modules", default="MathlibBridges")
+    q.add_argument("--import", dest="imports", action="append")
+    q.add_argument("--package", default="mathlib", help="the dependency pinned in the lakefile")
+    q.add_argument("--root-package", action="append", help="bridge the declarations of this package (repeatable)")
+    q.add_argument("--old")
+    q.add_argument("--new")
+    q.add_argument("--work")
+    q.add_argument("--summary")
+    q = sub.add_parser("issues")
+    q.add_argument("--dataset", required=True)
+    q.add_argument("--repo", required=True)
+    q.add_argument("--modules", default="MathlibBridges")
+    q = sub.add_parser("check")
+    q.add_argument("--base", required=True)
+    q.add_argument("--repo", default=".")
+    q.add_argument("--modules", default="MathlibBridges")
+    q = sub.add_parser("axioms")
+    q.add_argument("--workspace", default=".")
+    q.add_argument("--module", required=True)
+    q.add_argument("--work")
     a = p.parse_args(argv)
-    return {"cone": cmd_cone, "prove": cmd_prove}[a.cmd](a)
+    return {"cone": cmd_cone, "prove": cmd_prove, "bump": cmd_bump, "check": cmd_check,
+            "axioms": cmd_axioms, "issues": cmd_issues}[a.cmd](a)
 
 
 if __name__ == "__main__":
