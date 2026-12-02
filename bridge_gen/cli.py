@@ -38,7 +38,7 @@ def cmd_cone(a) -> int:
     old = cone_mod.Side(Workspace(Path(a.old), a.old_lake), Path(a.old_extractor), a.imports)
     new = cone_mod.Side(Workspace(Path(a.new), a.new_lake), Path(a.new_extractor), a.imports)
     roots = json.loads(Path(a.roots).read_text())
-    goals = json.loads(Path(a.goals).read_text()) if a.goals else roots
+    goals = json.loads(Path(a.goals).read_text()) if a.goals else None
     work = Path(a.work or tempfile.mkdtemp(prefix="bridge-gen-"))
     c = cone_mod.compute(old, new, roots, work)
     c, kept, blocked = cone_mod.restrict(c, roots)
@@ -46,8 +46,8 @@ def cmd_cone(a) -> int:
         print(f"cannot bridge {r}: its cone holds {', '.join(bad[:3])}{'…' if len(bad) > 3 else ''}, which cannot be rebuilt")
     print(f"cone of {len(kept)} roots: {len(c.names)} constants, {len(c.theorems)} theorems with their proofs, "
           f"{c.rounds} rounds")
-    cone_mod.export(old, c, [g for g in goals if g not in blocked], a.namespace, a.library, a.commit,
-                    Path(a.out).resolve(), work)
+    goals = [g for g in goals if g not in blocked] if goals is not None else cone_mod.goals_of(c, kept)
+    cone_mod.export(old, c, goals, a.namespace, a.library, a.commit, Path(a.out).resolve(), work)
     print(f"wrote {a.out}")
     return 0
 

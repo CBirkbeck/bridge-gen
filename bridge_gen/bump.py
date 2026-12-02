@@ -200,7 +200,8 @@ def bump(repo: Path, library: str, modules: str, imports: list[str], package: st
     if not kept:
         replace_modules(repo, modules, None)
         return result | {"module": None}
-    cone_mod.export(side_old, c, kept, module, package, old.rev, (repo / cone_path).resolve(), work / "cone")
+    cone_mod.export(side_old, c, cone_mod.goals_of(c, kept), module, package, old.rev, (repo / cone_path).resolve(),
+                    work / "cone")
     replace_modules(repo, modules, module)
     run(["lake", "build", "TrustAnnotations"], cwd=repo)
     return result | {"module": module, "cone": cone_path, "constants": len(c.names), "rounds": c.rounds}

@@ -114,6 +114,15 @@ def restrict(cone: Cone, roots: list[str]) -> tuple[Cone, list[str], dict[str, l
             keep, blocked)
 
 
+def goals_of(cone: Cone, roots: list[str]) -> list[str]:
+    """The goals of a cone: its roots, and every definition of the cone under them but the auxiliary
+    ones (`._aux_<n>`, the fields of an instance, which the ladder unfolds). A library's datasets name
+    only the dependencies it uses directly, so what changed deeper (`WithTop.lattice` under `EReal`'s
+    order) is no root, yet the roots' bridges are proved from its bridges."""
+    extra = [n for n in cone.names if cone.old[n]["kind"] == "defn" and "._aux_" not in n and n not in roots]
+    return list(roots) + extra
+
+
 def export(old: Side, cone: Cone, goals: list[str], namespace: str, library: str, commit: str,
            out: Path, work: Path) -> None:
     (work / "cone-names.json").write_text(json.dumps(cone.names))

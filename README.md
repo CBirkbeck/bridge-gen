@@ -24,7 +24,9 @@ what each constant's content refers to, through every constant whose meaning has
 versions. A theorem in the cone brings its proof, which may bring more, until nothing changes. A
 tactic constant (`autoParam`, `._autoParam`, `._auto_<n>`) is never in the cone: the new version's
 constant of that name serves, since `autoParam T tac` reduces to `T` whatever `tac`. Then
-`bridge-export` writes the cone file, the goals being the roots unless `--goals` says otherwise.
+`bridge-export` writes the cone file. Its goals are the roots and every definition of the cone under
+them but the auxiliary ones (`--goals` chooses others): a library's dataset names only what it uses
+directly, so what changed deeper is no root, and the roots' bridges are proved from its bridges.
 
 **`prove`** writes the module (`bridge_import` of the cone file), builds it, and runs the proof
 ladder on its goals, lower bridges first, each rung elaborated synchronously:
