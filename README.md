@@ -21,7 +21,10 @@ bridge-gen prove  --workspace <bridges workspace> --module MathlibBridges.From<c
 **`cone`** runs `trust-extract bridge-closure` on the old version and `bridge-hashes` on the new one,
 each workspace built and each trust-extract built for its toolchain, in rounds: from the roots, along
 what each constant's content refers to, through every constant whose meaning hash differs between the
-versions. A theorem in the cone brings its proof, which may bring more, until nothing changes. A
+versions. A theorem in the cone brings its proof, which may bring more, until nothing changes. A root whose
+reach in round 1 (statements and values, no proofs) holds a changed structure, inductive type or opaque
+constant is left out from round 2 on and reported: nothing resting on it can be bridged, and the proofs
+it would bring can keep the cone from settling. A
 tactic constant (`autoParam`, `._autoParam`, `._auto_<n>`) is never in the cone: the new version's
 constant of that name serves, since `autoParam T tac` reduces to `T` whatever `tac`. Then
 `bridge-export` writes the cone file. Its goals are the roots and every definition of the cone under
