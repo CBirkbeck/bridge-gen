@@ -4,7 +4,9 @@ From the roots, along what each constant's content refers to, through every cons
 hash differs between the versions (or that the new version lacks). A theorem in the cone brings its
 proof, which can bring more constants, so the cone is computed in rounds, each running
 `trust-extract bridge-closure` on the old version and `bridge-hashes` on the new one, until the
-theorems whose proofs are needed no longer change. A tactic constant (`autoParam`, `._autoParam`,
+theorems whose proofs are needed no longer change. A root whose reach in round 1 (statements and values,
+no proofs) holds a changed constant `bridge_import` cannot rebuild is left out from round 2 on: nothing
+resting on it can be bridged, and the proofs its theorems would bring can keep the cone growing. A tactic constant (`autoParam`, `._autoParam`,
 `._auto_<n>`) is never in the cone: `autoParam T tac` reduces to `T` whatever `tac`, and the meaning
 hash erases it, so the new version's constant of that name serves."""
 from __future__ import annotations
@@ -44,13 +46,33 @@ class Cone:
     theorems: list[str]
     rounds: int
     old: dict = field(repr=False, default_factory=dict)
+    #: The roots left out after round 1, each with the changed constants that cannot be rebuilt in its reach.
+    blocked: dict[str, list[str]] = field(default_factory=dict)
+
+
+#: The kinds `bridge_import` can rebuild. A changed structure, inductive type or opaque constant is
+#: another type or constant altogether: nothing resting on it can be bridged.
+REBUILDABLE = ("defn", "thm")
+
+
+def reach(x: dict, changed, root: str) -> set[str]:
+    """The constants of ``x`` reached from ``root`` through constants that ``changed``."""
+    seen, todo = set(), [root]
+    while todo:
+        n = todo.pop()
+        if n in seen or n not in x or not changed(n):
+            continue
+        seen.add(n)
+        todo.extend(x[n]["refs"])
+    return seen
 
 
 def compute(old: Side, new: Side, roots: list[str], work: Path, max_rounds: int = 12) -> Cone:
     work.mkdir(parents=True, exist_ok=True)
-    (work / "roots.json").write_text(json.dumps(roots))
+    roots, blocked = list(roots), {}
     proofs: list[str] = []
     for k in range(1, max_rounds + 1):
+        (work / "roots.json").write_text(json.dumps(roots))
         (work / "proofs.json").write_text(json.dumps(proofs))
         old.call("bridge-closure", ["--names", str(work / "roots.json"), "--proofs", str(work / "proofs.json"),
                                     "--out", str(work / f"old-{k}.json")])
@@ -64,6 +86,12 @@ def compute(old: Side, new: Side, roots: list[str], work: Path, max_rounds: int 
                 return False
             return n not in y or y[n]["hash"] != x[n]["hash"]
 
+        if k == 1:
+            for r in roots:
+                bad = sorted(n for n in reach(x, changed, r) if x[n]["kind"] not in REBUILDABLE)
+                if bad:
+                    blocked[r] = bad
+            roots = [r for r in roots if r not in blocked]
         need, seen, todo = [], set(), list(roots)
         while todo:
             n = todo.pop()
@@ -76,41 +104,28 @@ def compute(old: Side, new: Side, roots: list[str], work: Path, max_rounds: int 
             todo.extend(x[n]["refs"])
         theorems = sorted(n for n in need if x[n]["kind"] == "thm")
         if theorems == proofs or set(theorems) <= set(proofs):
-            return Cone(sorted(need), theorems, k, x)
+            return Cone(sorted(need), theorems, k, x, blocked)
         proofs = sorted(set(proofs) | set(theorems))
     raise RuntimeError(f"the cone did not settle in {max_rounds} rounds")
 
 
-#: The kinds `bridge_import` can rebuild. A changed structure, inductive type or opaque constant is
-#: another type or constant altogether: nothing resting on it can be bridged.
-REBUILDABLE = ("defn", "thm")
-
-
 def restrict(cone: Cone, roots: list[str]) -> tuple[Cone, list[str], dict[str, list[str]]]:
     """The cone of the roots that can be rebuilt, those roots, and for each other root the changed
-    constants of its cone that cannot be."""
+    constants of its cone that cannot be (those `compute` left out after round 1 among them)."""
     x, changed = cone.old, set(cone.names)
-
-    def reach(r: str) -> set[str]:
-        seen, todo = set(), [r]
-        while todo:
-            n = todo.pop()
-            if n in seen or n not in changed:
-                continue
-            seen.add(n)
-            todo.extend(x[n]["refs"])
-        return seen
-
     keep, blocked, names = [], {}, set()
     for r in roots:
-        s = reach(r)
+        if r in cone.blocked:
+            blocked[r] = cone.blocked[r]
+            continue
+        s = reach(x, changed.__contains__, r)
         bad = sorted(n for n in s if x[n]["kind"] not in REBUILDABLE)
         if bad:
             blocked[r] = bad
         else:
             keep.append(r)
             names |= s
-    return (Cone(sorted(names), sorted(n for n in names if x[n]["kind"] == "thm"), cone.rounds, x),
+    return (Cone(sorted(names), sorted(n for n in names if x[n]["kind"] == "thm"), cone.rounds, x, cone.blocked),
             keep, blocked)
 
 
