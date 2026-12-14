@@ -153,7 +153,8 @@ def replace_modules(repo: Path, modules: str, module: str | None) -> None:
 
 
 def bump(repo: Path, library: str, modules: str, imports: list[str], package: str, packages: set[str],
-         work: Path, old_commit: str = "", new_commit: str = "") -> dict | None:
+         work: Path, old_commit: str = "", new_commit: str = "",
+         max_rounds: int = cone_mod.MAX_ROUNDS) -> dict | None:
     """Moves the repository to the version of ``package`` the library ``library`` (its dataset
     releases) is on; None when it has not moved. Returns what was done."""
     from evidence_core import Dataset
@@ -194,7 +195,7 @@ def bump(repo: Path, library: str, modules: str, imports: list[str], package: st
     side_old = cone_mod.Side(Workspace(old_ws, True), old_x, imports)
     side_new = cone_mod.Side(Workspace(repo, True), new_x, imports)
     (repo / modules).mkdir(exist_ok=True)
-    c = cone_mod.compute(side_old, side_new, roots, work / "cone")
+    c = cone_mod.compute(side_old, side_new, roots, work / "cone", max_rounds)
     c, kept, blocked = cone_mod.restrict(c, roots)
     result["blocked"] = blocked
     if not kept:

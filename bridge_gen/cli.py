@@ -2,11 +2,12 @@
 
   bridge-gen cone   --old <workspace> --old-extractor <trust-extract> --new <workspace> --new-extractor <trust-extract>
                     --import <Module> --roots <names.json> --namespace <NS> --library <L> --commit <C>
-                    --out <cone.json> [--goals <names.json>] [--work <dir>] [--old-lake] [--new-lake]
+                    --out <cone.json> [--goals <names.json>] [--work <dir>] [--max-rounds <n>] [--old-lake] [--new-lake]
   bridge-gen prove  --workspace <bridges workspace> --module <Module> --cone <path in workspace> --file <path>
                     --import <Module> [--work <dir>]
   bridge-gen bump   --library <owner/name> [--repo <dir>] [--modules <dir>] [--import <Module>] [--package <name>]
-                    [--root-package <name> …] [--old <commit> --new <commit>] [--work <dir>] [--summary <file>]
+                    [--root-package <name> …] [--old <commit> --new <commit>] [--max-rounds <n>] [--work <dir>]
+                    [--summary <file>]
   bridge-gen check  --base <rev> [--repo <dir>] [--modules <dir>]
   bridge-gen issues --dataset <dir> --repo <owner/name> [--modules <dir>]
   bridge-gen axioms --workspace <dir> --module <Module> [--work <dir>]
@@ -40,7 +41,7 @@ def cmd_cone(a) -> int:
     roots = json.loads(Path(a.roots).read_text())
     goals = json.loads(Path(a.goals).read_text()) if a.goals else None
     work = Path(a.work or tempfile.mkdtemp(prefix="bridge-gen-"))
-    c = cone_mod.compute(old, new, roots, work)
+    c = cone_mod.compute(old, new, roots, work, a.max_rounds)
     c, kept, blocked = cone_mod.restrict(c, roots)
     for r, bad in blocked.items():
         print(f"cannot bridge {r}: its cone holds {', '.join(bad[:3])}{'…' if len(bad) > 3 else ''}, which cannot be rebuilt")
@@ -84,7 +85,8 @@ def cmd_bump(a) -> int:
     repo = Path(a.repo).resolve()
     work = Path(a.work or tempfile.mkdtemp(prefix="bridge-bump-")).resolve()
     result = bump(repo, a.library, a.modules, a.imports or ["Mathlib"], a.package,
-                  set(a.root_package or ["mathlib", "lean4"]), work, a.old or "", a.new or "")
+                  set(a.root_package or ["mathlib", "lean4"]), work, a.old or "", a.new or "",
+                  max_rounds=a.max_rounds)
     if result is None:
         print(f"{a.library} is still on the {a.package} pinned here: nothing to do")
         return 0
@@ -141,6 +143,8 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--import", dest="imports", action="append", required=True)
     c.add_argument("--goals")
     c.add_argument("--work")
+    c.add_argument("--max-rounds", type=int, default=cone_mod.MAX_ROUNDS,
+                   help="give up when the cone has not settled after this many rounds")
     c.add_argument("--old-lake", action="store_true")
     c.add_argument("--new-lake", action="store_true")
     q = sub.add_parser("prove")
@@ -157,6 +161,8 @@ def main(argv: list[str] | None = None) -> int:
     q.add_argument("--root-package", action="append", help="bridge the declarations of this package (repeatable)")
     q.add_argument("--old")
     q.add_argument("--new")
+    q.add_argument("--max-rounds", type=int, default=cone_mod.MAX_ROUNDS,
+                   help="give up when the cone has not settled after this many rounds")
     q.add_argument("--work")
     q.add_argument("--summary")
     q = sub.add_parser("issues")
