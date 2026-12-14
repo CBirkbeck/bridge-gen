@@ -60,7 +60,8 @@ def goal_order(cone_file: Path) -> list[dict]:
             ready = sorted(g for g in goals if g not in done)
         ordered += ready
         done |= set(ready)
-    return [{"goal": f"{ns}.goal.{n}", "old": f"{ns}.OLD.{n}", "of": n, "bridge": f"{ns}.bridge.{n}"} for n in ordered]
+    return [{"goal": f"{ns}.goal.{n}", "old": f"{ns}.OLD.{n}", "of": n, "bridge": f"{ns}.bridge.{n}",
+             "kind": consts[n]["kind"]} for n in ordered]
 
 
 #: After the ladder's own time limit, how long Lean is given to finish the rung it is on before it is stopped.

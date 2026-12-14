@@ -5,6 +5,7 @@ open Lean Elab Command Meta
 each rung is tried as a theorem of its own, elaborated synchronously (asynchronous elaboration would
 report a failed proof too late, and add the theorem anyway); the first rung that proves a goal is
 written to `BRIDGE_OUT` as the `@[bridge]` theorem of the module, and later goals may rewrite with it.
+A structure's goal (the same data, equivalent `Prop` fields) has rungs of its own.
 
 `BRIDGE_OUT` gets one JSON object a line, a goal's result as soon as it is known, so that a run that
 is stopped or dies keeps what it proved; a goal whose declaration is not in this version gets a line
@@ -46,13 +47,19 @@ def rungs (old new : Name) (oldAux newAux bridges : Array Name) : Array (String 
         String.join (bridges.toList.map fun b => s!"\n  all_goals (try rw [{root b}])") ++
         s!"\n  all_goals (try rfl)\n  all_goals (first | {closeWith})")])
 
+/-- The rungs for a structure's goal, `(old Prop fields) ↔ (new Prop fields)` once its parameters and
+data are introduced. -/
+def structureRungs : Array (String × String) :=
+  #[("bridge_structure", "bridge_structure"),
+    ("each direction by grind", "constructor <;> intro h <;> grind")]
+
 elab "bridge_ladder" : command => do
   let goalsText ← IO.FS.readFile (← IO.getEnv "BRIDGE_GOALS").get!
-  let goals : Array (String × String × String × String) ← IO.ofExcept (do
+  let goals : Array (String × String × String × String × String) ← IO.ofExcept (do
     let j ← Json.parse goalsText
     (← j.getArr?).mapM fun g => do
       return (← g.getObjValAs? String "goal", ← g.getObjValAs? String "old", ← g.getObjValAs? String "of",
-        ← g.getObjValAs? String "bridge"))
+        ← g.getObjValAs? String "bridge", (g.getObjValAs? String "kind").toOption.getD "defn"))
   let out ← IO.FS.Handle.mk (← IO.getEnv "BRIDGE_OUT").get! .write
   let limit (var : String) : IO (Option Nat) := return (← IO.getEnv var).bind (·.toNat?) |>.map (· * 1000)
   let total ← limit "BRIDGE_SECONDS"
@@ -62,7 +69,7 @@ elab "bridge_ladder" : command => do
   let mut k := 0
   let mut seen := 0
   let mut left := 0
-  for (goalS, oldS, ofS, bridgeS) in goals do
+  for (goalS, oldS, ofS, bridgeS, kind) in goals do
     let goal := goalS.toName
     seen := seen + 1
     let some ginfo := (← getEnv).find? goal
@@ -81,7 +88,8 @@ elab "bridge_ladder" : command => do
     let newAux ← auxOf ofS.toName
     let mut proved : Option String := none
     let mut attempts : Array Json := #[]
-    for (label, tac) in rungs oldS.toName ofS.toName oldAux newAux bridges do
+    let ladder := if kind == "induct" then structureRungs else rungs oldS.toName ofS.toName oldAux newAux bridges
+    for (label, tac) in ladder do
       if perGoal.any ((← IO.monoMsNow) - began ≥ ·) then
         attempts := attempts.push (Json.mkObj [("rung", label), ("error", "not tried: the goal's time limit")])
         break
