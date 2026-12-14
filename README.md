@@ -42,6 +42,13 @@ ladder on its goals, lower bridges first, each rung elaborated synchronously:
 
 It writes the module again with a `@[bridge]` theorem for each goal proved, and builds it.
 
+The ladder says on standard error where it is, a line a goal, and writes each result as it comes, so
+a ladder that dies on a goal or is stopped keeps the bridges it proved: the goals after that one
+stay open, and the module is written with what was proved. `--minutes <n>` (on `prove` and `bump`)
+makes it try no new goal after that long, and `--goal-seconds <n>` no new rung on a goal after that
+long on it. A rung that has started is not interrupted (`maxHeartbeats` bounds it); should one not
+end, Lean is stopped ten minutes after `--minutes`.
+
 **`bump`** moves a bridges repository to the version of its dependency that a library has moved to:
 from the library's dataset releases, the newest dataset on the version pinned here and the latest;
 the dependency's declarations rewritten under the library's declarations stale underneath, its

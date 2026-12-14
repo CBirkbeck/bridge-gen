@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 from importlib import resources
 from pathlib import Path
@@ -62,18 +63,81 @@ def goal_order(cone_file: Path) -> list[dict]:
     return [{"goal": f"{ns}.goal.{n}", "old": f"{ns}.OLD.{n}", "of": n, "bridge": f"{ns}.bridge.{n}"} for n in ordered]
 
 
-def ladder(workspace: Path, module: str, goals: list[dict], work: Path) -> list[dict]:
-    """Runs the ladder on `module`'s goals, in `workspace` (built, with `module` built)."""
+#: After the ladder's own time limit, how long Lean is given to finish the rung it is on before it is stopped.
+GRACE_SECONDS = 600
+
+
+def run_ladder(workspace: Path, src: Path, env: dict, log: Path, timeout: float | None) -> tuple[int | None, str]:
+    """Runs Lean on the ladder: its standard error (the ladder's progress) is left to ours, as it comes,
+    and its standard output kept in ``log``. Returns its exit code, None when it was stopped after
+    ``timeout`` seconds, and the end of the log."""
+    with log.open("w") as f:
+        p = subprocess.Popen(["lake", "env", "lean", str(src)], cwd=workspace, env=env, stdout=f, text=True,
+                             start_new_session=True)
+        try:
+            code = p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            code = None
+        finally:
+            if p.poll() is None:     # stopped, or interrupted: `lake env` and the Lean it started
+                try:
+                    os.killpg(p.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                p.wait()
+    return code, log.read_text(errors="replace")[-3000:]
+
+
+def ladder(workspace: Path, module: str, goals: list[dict], work: Path, minutes: float | None = None,
+           goal_seconds: int | None = None, run=run_ladder) -> list[dict]:
+    """Runs the ladder on `module`'s goals, in `workspace` (built, with `module` built): a result for
+    each goal that is in the new version, in the goals' order.
+
+    With ``minutes``, the ladder tries no new goal after that long; with ``goal_seconds``, no new rung
+    on a goal after that long on it. The goals not tried have `untried`, and no theorem. Lean writes
+    each result as it comes, so a ladder that dies (a tactic that overflows the stack, the machine's
+    memory) or is stopped (``GRACE_SECONDS`` after ``minutes``, on a rung that does not end) keeps what
+    it proved: the goal it was on has `crashed` or `stopped`, the goals after it `untried`."""
+    work = work.resolve()       # Lean runs in the workspace
     work.mkdir(parents=True, exist_ok=True)
     template = resources.files("bridge_gen").joinpath("Ladder.lean.in").read_text()
     src = work / "Ladder.lean"
     src.write_text(template.replace("{{MODULE}}", module))
     (work / "goals.json").write_text(json.dumps(goals))
-    env = dict(os.environ, BRIDGE_GOALS=str(work / "goals.json"), BRIDGE_OUT=str(work / "ladder.json"))
-    r = subprocess.run(["lake", "env", "lean", str(src)], cwd=workspace, env=env, capture_output=True, text=True)
-    if not (work / "ladder.json").exists():
-        raise RuntimeError(f"the ladder did not run:\n{r.stdout[-3000:]}\n{r.stderr[-3000:]}")
-    return json.loads((work / "ladder.json").read_text())
+    out = work / "ladder.jsonl"
+    out.unlink(missing_ok=True)
+    env = dict(os.environ, BRIDGE_GOALS=str(work / "goals.json"), BRIDGE_OUT=str(out))
+    for var, value in (("BRIDGE_SECONDS", None if minutes is None else int(minutes * 60)),
+                       ("BRIDGE_GOAL_SECONDS", goal_seconds)):
+        env.pop(var, None)
+        if value is not None:
+            env[var] = str(value)
+    code, tail = run(workspace, src, env, work / "ladder.log", None if minutes is None else minutes * 60 + GRACE_SECONDS)
+    if not out.exists():
+        raise RuntimeError(f"the ladder did not run:\n{tail}")
+    return read_results(out, goals, code)
+
+
+def read_results(out: Path, goals: list[dict], code: int | None) -> list[dict]:
+    """The ladder's results from the lines it wrote, a line a goal in the goals' order. When Lean did not
+    end by itself (``code`` is not 0), the first goal without a line is the one it was on."""
+    got = []
+    for line in out.read_text().splitlines():
+        try:
+            got.append(json.loads(line))
+        except ValueError:      # the line Lean was writing when it stopped
+            break
+    results = [x for x in got if not x.get("absent")]
+    rest = goals[len(got):]
+    if rest:
+        if code == 0:
+            raise RuntimeError(f"the ladder ended with {len(got)} results for {len(goals)} goals")
+        why = "stopped: a rung did not end in time" if code is None else f"Lean died (exit {code})"
+        blank = lambda g, **more: {"goal": g["goal"], "of": g["of"], "bridge": g["bridge"], "theorem": None, **more}
+        results.append(blank(rest[0], attempts=[{"rung": "none", "error": why}],
+                             **{"stopped" if code is None else "crashed": True}))
+        results += [blank(g, attempts=[], untried=True) for g in rest[1:]]
+    return results
 
 
 def write(path: Path, imports: list[str], cone_path: str, proved: list[str]) -> None:

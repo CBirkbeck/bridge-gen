@@ -4,9 +4,10 @@
                     --import <Module> --roots <names.json> --namespace <NS> --library <L> --commit <C>
                     --out <cone.json> [--goals <names.json>] [--work <dir>] [--old-lake] [--new-lake]
   bridge-gen prove  --workspace <bridges workspace> --module <Module> --cone <path in workspace> --file <path>
-                    --import <Module> [--work <dir>]
+                    --import <Module> [--minutes <n>] [--goal-seconds <n>] [--work <dir>]
   bridge-gen bump   --library <owner/name> [--repo <dir>] [--modules <dir>] [--import <Module>] [--package <name>]
-                    [--root-package <name> …] [--old <commit> --new <commit>] [--work <dir>] [--summary <file>]
+                    [--root-package <name> …] [--old <commit> --new <commit>] [--minutes <n>] [--goal-seconds <n>]
+                    [--work <dir>] [--summary <file>]
   bridge-gen check  --base <rev> [--repo <dir>] [--modules <dir>]
   bridge-gen issues --dataset <dir> --repo <owner/name> [--modules <dir>]
   bridge-gen axioms --workspace <dir> --module <Module> [--work <dir>]
@@ -65,13 +66,17 @@ def cmd_prove(a) -> int:
         print(r.stdout[-3000:], r.stderr[-3000:], file=sys.stderr)
         return 1
     goals = module_mod.goal_order(ws / a.cone)
-    results = module_mod.ladder(ws, a.module, goals, Path(a.work or tempfile.mkdtemp(prefix="bridge-ladder-")))
+    results = module_mod.ladder(ws, a.module, goals, Path(a.work or tempfile.mkdtemp(prefix="bridge-ladder-")),
+                                minutes=a.minutes, goal_seconds=a.goal_seconds)
     proved = [res["theorem"] for res in results if res["theorem"]]
     module_mod.write(path, a.imports, a.cone, proved)
     r = build(ws, a.module)
-    print(f"{len(proved)} of {len(goals)} goals proved")
+    untried = sum(1 for res in results if res.get("untried"))
+    print(f"{len(proved)} of {len(goals)} goals proved" + (f"; {untried} not tried" if untried else ""))
     for res in results:
-        print(f"  {'proved' if res['theorem'] else 'open  '}  {res['of']}"
+        state = ("proved " if res["theorem"] else "untried" if res.get("untried") else "crashed" if res.get("crashed")
+                 else "stopped" if res.get("stopped") else "open   ")
+        print(f"  {state}  {res['of']}"
               + (f"  ({next(x['rung'] for x in res['attempts'] if x['error'] is None)})" if res["theorem"] else ""))
     if r.returncode != 0:
         print("the module does not build with the bridges proved:", r.stdout[-3000:], file=sys.stderr)
@@ -97,7 +102,8 @@ def cmd_bump(a) -> int:
         print(f"cone: {result['constants']} constants, {result['rounds']} rounds")
         file = result["cone"].removesuffix(".json") + ".lean"
         code = cmd_prove(argparse.Namespace(workspace=str(repo), module=result["module"], cone=result["cone"],
-                                            file=file, imports=a.imports or ["Mathlib"], work=str(work / "ladder")))
+                                            file=file, imports=a.imports or ["Mathlib"], work=str(work / "ladder"),
+                                            minutes=a.minutes, goal_seconds=a.goal_seconds))
         text = (repo / file).read_text()
         result["proved"] = text.count("@[bridge] theorem")
     if a.summary:
@@ -134,6 +140,11 @@ def cmd_axioms(a) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="bridge-gen")
+
+    def limits(q) -> None:
+        q.add_argument("--minutes", type=float, help="the proof ladder tries no new goal after this long: "
+                       "the goals left are open, and what was proved is kept")
+        q.add_argument("--goal-seconds", type=int, help="the proof ladder tries no new rung on a goal after this long on it")
     sub = p.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("cone")
     for k in ("old", "old-extractor", "new", "new-extractor", "roots", "namespace", "library", "commit", "out"):
@@ -148,7 +159,9 @@ def main(argv: list[str] | None = None) -> int:
         q.add_argument(f"--{k}", required=True)
     q.add_argument("--import", dest="imports", action="append", required=True)
     q.add_argument("--work")
+    limits(q)
     q = sub.add_parser("bump")
+    limits(q)
     q.add_argument("--library", required=True, help="the repository of the library's dataset releases")
     q.add_argument("--repo", default=".")
     q.add_argument("--modules", default="MathlibBridges")
