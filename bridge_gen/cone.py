@@ -4,13 +4,14 @@ From the roots, along what each constant's content refers to, through every cons
 hash differs between the versions (or that the new version lacks). A theorem in the cone brings its
 proof, which can bring more constants, so the cone is computed in rounds, each running
 `trust-extract bridge-closure` on the old version and `bridge-hashes` on the new one, until the
-theorems whose proofs are needed no longer change. A root whose reach holds a changed constant
-`bridge_import` cannot rebuild is left out, after every round: nothing resting on it can be bridged,
-and the proofs its theorems would bring can keep the cone growing. Round 1 (statements and values, no
-proofs) shows most of those roots; a proof brought by a later round can reach such a constant too.
-A tactic constant (`autoParam`, `._autoParam`, `._auto_<n>`) is never in the cone: `autoParam T tac`
-reduces to `T` whatever `tac`, and the meaning hash erases it, so the new version's constant of that
-name serves."""
+theorems whose proofs are needed no longer change. `bridge_import` rebuilds definitions, theorems, and
+a structure that is itself a root (with its constructor and recursor), whose bridge says that the two
+versions correspond. A root whose reach holds another changed constant is left out, after every
+round: nothing resting on it can be bridged, and the proofs its theorems would bring can keep the cone
+growing. Round 1 (statements and values, no proofs) shows most of those roots; a proof brought by a
+later round can reach such a constant too. A tactic constant (`autoParam`, `._autoParam`,
+`._auto_<n>`) is never in the cone: `autoParam T tac` reduces to `T` whatever `tac`, and the meaning
+hash erases it, so the new version's constant of that name serves."""
 from __future__ import annotations
 
 import json
@@ -52,9 +53,15 @@ class Cone:
     blocked: dict[str, list[str]] = field(default_factory=dict)
 
 
-#: The kinds `bridge_import` can rebuild. A changed structure, inductive type or opaque constant is
-#: another type or constant altogether: nothing resting on it can be bridged.
-REBUILDABLE = ("defn", "thm")
+def rebuildable(x: dict, n: str, root: str) -> bool:
+    """Whether ``bridge_import`` can rebuild ``n`` in the cone of ``root``: a definition or a theorem,
+    or, when ``root`` is a structure, ``root`` itself with its constructor and recursor. Another
+    changed structure, inductive type or opaque constant is another type or constant altogether:
+    nothing resting on it can be bridged by an equation."""
+    row = x[n]
+    if row["kind"] in ("defn", "thm"):
+        return True
+    return bool(x[root].get("structure")) and (n == root or row.get("induct") == root)
 
 
 #: The rounds `compute` runs before giving up, unless told otherwise.
@@ -97,7 +104,7 @@ def compute(old: Side, new: Side, roots: list[str], work: Path, max_rounds: int 
         kept = []
         for r in roots:
             s = reach(x, changed, r)
-            bad = sorted(n for n in s if x[n]["kind"] not in REBUILDABLE)
+            bad = sorted(n for n in s if not rebuildable(x, n, r))
             if bad:
                 blocked[r] = bad
             else:
@@ -122,7 +129,7 @@ def restrict(cone: Cone, roots: list[str]) -> tuple[Cone, list[str], dict[str, l
             blocked[r] = cone.blocked[r]
             continue
         s = reach(x, changed.__contains__, r)
-        bad = sorted(n for n in s if x[n]["kind"] not in REBUILDABLE)
+        bad = sorted(n for n in s if not rebuildable(x, n, r))
         if bad:
             blocked[r] = bad
         else:
@@ -133,8 +140,9 @@ def restrict(cone: Cone, roots: list[str]) -> tuple[Cone, list[str], dict[str, l
 
 
 def goals_of(cone: Cone, roots: list[str]) -> list[str]:
-    """The goals of a cone: its roots, and every definition of the cone under them but the auxiliary
-    ones (`._aux_<n>`, the fields of an instance, which the ladder unfolds). A library's datasets name
+    """The goals of a cone: its roots (a structure's goal says that its two versions correspond), and
+    every definition of the cone under them but the auxiliary ones (`._aux_<n>`, the fields of an
+    instance, which the ladder unfolds). A library's datasets name
     only the dependencies it uses directly, so what changed deeper (`WithTop.lattice` under `EReal`'s
     order) is no root, yet the roots' bridges are proved from its bridges."""
     extra = [n for n in cone.names if cone.old[n]["kind"] == "defn" and "._aux_" not in n and n not in roots]
