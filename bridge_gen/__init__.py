@@ -1,2 +1,2 @@
 """bridge-gen: bridges between the old and the new version of rewritten Lean definitions."""
-__version__ = "0.3.0"
+__version__ = "0.4.0"
