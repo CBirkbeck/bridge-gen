@@ -20,15 +20,28 @@ def title(of: str) -> str:
 def body(goal, module_path: str) -> str:
     ns = goal.goal.rsplit(".goal.", 1)[0]
     src = goal.source or {}
-    return f"""The old version of `{goal.of}` (from {src.get('library', '?')} `{str(src.get('commit', ''))[:12]}`) has not been \
-proved equal to the new one: the automatic proof ladder (rfl, unfolding with `grind` or `simp`, rewriting \
-with the lower bridges, splitting the structure) did not close the goal
+    if goal.relation == "up-to":
+        what = f"""The old version of the structure `{goal.of}` (from {src.get('library', '?')} \
+`{str(src.get('commit', ''))[:12]}`) has not been proved to correspond to the new one: the automatic proof \
+ladder (`bridge_structure`, then `grind` in each direction) did not close the goal
 
 ```lean
 {goal.goal}
 ```
 
-which is `∀ args, {goal.old} args = {goal.of} args` (for a theorem, the equality of the two statements).
+which is `∀ params data, (the Prop fields of {goal.old}) ↔ (those of {goal.of})`: the two have the same \
+data fields, and their `Prop` fields are equivalent."""
+    else:
+        what = f"""The old version of `{goal.of}` (from {src.get('library', '?')} `{str(src.get('commit', ''))[:12]}`) \
+has not been proved equal to the new one: the automatic proof ladder (rfl, unfolding with `grind` or `simp`, \
+rewriting with the lower bridges, splitting the structure) did not close the goal
+
+```lean
+{goal.goal}
+```
+
+which is `∀ args, {goal.old} args = {goal.of} args` (for a theorem, the equality of the two statements)."""
+    return f"""{what}
 
 **To contribute a bridge**, append to `{module_path}`
 

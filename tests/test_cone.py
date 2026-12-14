@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from bridge_gen.cone import Cone, compute, restrict
+from bridge_gen.cone import Cone, compute, goals_of, restrict
 
 
 class RestrictTests(unittest.TestCase):
@@ -21,6 +21,23 @@ class RestrictTests(unittest.TestCase):
         c, kept, blocked = restrict(cone, ["inst", "run"])
         self.assertEqual((kept, blocked), (["inst"], {"run": ["Context"]}))
         self.assertEqual((c.names, c.theorems), (["inst", "sup", "sup_le"], ["sup_le"]))
+
+    def test_a_structure_root_is_rebuilt_with_its_constructor(self):
+        # `Distrib` is a root: it is rebuilt with `Distrib.mk`, and its goal says the two versions
+        # correspond. `Distrib.foo` rests on it: an equation cannot state its old and new versions
+        # equal, so it is blocked. `Fin2`, a changed inductive type that is no structure, is blocked too.
+        x = {"Distrib": {"kind": "induct", "structure": True, "refs": ["Distrib.mk", "Mul"]},
+             "Distrib.mk": {"kind": "ctor", "induct": "Distrib", "structure": True, "refs": ["Distrib"]},
+             "Distrib.foo": {"kind": "defn", "refs": ["Distrib"]},
+             "Fin2": {"kind": "induct", "structure": False, "refs": ["Fin2.zero"]},
+             "Fin2.zero": {"kind": "ctor", "induct": "Fin2", "structure": False, "refs": ["Fin2"]},
+             "Mul": {"kind": "induct", "structure": True, "refs": []}}
+        cone = Cone(names=["Distrib", "Distrib.foo", "Distrib.mk", "Fin2", "Fin2.zero"], theorems=[], rounds=1, old=x)
+        c, kept, blocked = restrict(cone, ["Distrib", "Distrib.foo", "Fin2"])
+        self.assertEqual((kept, blocked), (["Distrib"], {"Distrib.foo": ["Distrib", "Distrib.mk"],
+                                                         "Fin2": ["Fin2", "Fin2.zero"]}))
+        self.assertEqual(c.names, ["Distrib", "Distrib.mk"])
+        self.assertEqual(goals_of(c, kept), ["Distrib"])
 
 
 class FakeSide:
